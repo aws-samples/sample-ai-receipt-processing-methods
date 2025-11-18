@@ -1,0 +1,16 @@
+{
+  "name": "receipt-processing-lambda",
+  "version": "1.0.0",
+  "description": "Lambda function for receipt processing and OCR",
+  "main": "index.js",
+  "dependencies": {
+    "aws-sdk": "^2.1400.0",
+    "uuid": "^9.0.0",
+    "sharp": "^0.32.0",
+    "jimp": "^0.22.0",
+    "jsonwebtoken": "^9.0.2",
+    "axios": "^1.6.0",
+    "jwk-to-pem": "^2.0.5"
+  },
+  "keywords": ["aws", "lambda", "receipt", "ocr", "textract"]
+}

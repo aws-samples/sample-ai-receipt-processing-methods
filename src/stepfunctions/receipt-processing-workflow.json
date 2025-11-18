@@ -1,0 +1,503 @@
+{
+  "Comment": "Receipt Processing Workflow - Simplified without notifications",
+  "StartAt": "ExtractMetadata",
+  "States": {
+    "ExtractMetadata": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ExtractMetadataFunction}",
+        "Payload": {
+          "bucket.$": "$.Records[0].s3.bucket.name",
+          "key.$": "$.Records[0].s3.object.key",
+          "eventTime.$": "$.Records[0].eventTime"
+        }
+      },
+      "ResultPath": "$.metadata",
+      "Next": "ValidateMetadata",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "MetadataExtractionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ValidateMetadata": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.metadata.Payload.receiptId",
+          "IsPresent": true,
+          "Next": "UpdateStatusProcessing"
+        }
+      ],
+      "Default": "MetadataExtractionFailed"
+    },
+
+    "UpdateStatusProcessing": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #updatedAt = :updatedAt, #processingStartedAt = :processingStartedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#updatedAt": "updatedAt",
+          "#processingStartedAt": "processingStartedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "processing"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"},
+          ":processingStartedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "ResultPath": "$.updateResult",
+      "Next": "RouteOcrMethod",
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ThrottlingException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "RouteOcrMethod": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.metadata.Payload.ocrMethod",
+          "StringEquals": "textract-expense",
+          "Next": "ProcessWithTextractExpense"
+        },
+        {
+          "Variable": "$.metadata.Payload.ocrMethod",
+          "StringEquals": "textract-document",
+          "Next": "ProcessWithTextractDocument"
+        },
+        {
+          "Variable": "$.metadata.Payload.ocrMethod",
+          "StringEquals": "bedrock-data-automation",
+          "Next": "ProcessWithBDA"
+        },
+        {
+          "Variable": "$.metadata.Payload.ocrMethod",
+          "StringEquals": "llm",
+          "Next": "ProcessWithLLM"
+        }
+      ],
+      "Default": "ProcessWithTextractExpense"
+    },
+
+    "ProcessWithTextractExpense": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${TextractExpenseFunction}",
+        "Payload": {
+          "bucket.$": "$.metadata.Payload.bucket",
+          "key.$": "$.metadata.Payload.s3Key",
+          "receiptId.$": "$.metadata.Payload.receiptId"
+        }
+      },
+      "ResultPath": "$.textractResult",
+      "Next": "UpdateStatusExtracting",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "TextractProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ProcessWithTextractDocument": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${TextractDocumentFunction}",
+        "Payload": {
+          "bucket.$": "$.metadata.Payload.bucket",
+          "key.$": "$.metadata.Payload.s3Key",
+          "receiptId.$": "$.metadata.Payload.receiptId"
+        }
+      },
+      "ResultPath": "$.textractResult",
+      "Next": "UpdateStatusExtracting",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "TextractProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ProcessWithBDA": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${BdaFunction}",
+        "Payload": {
+          "bucket.$": "$.metadata.Payload.bucket",
+          "key.$": "$.metadata.Payload.s3Key",
+          "receiptId.$": "$.metadata.Payload.receiptId"
+        }
+      },
+      "ResultPath": "$.textractResult",
+      "Next": "UpdateStatusExtracting",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "TextractProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ProcessWithLLM": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${LlmFunction}",
+        "Payload": {
+          "bucket.$": "$.metadata.Payload.bucket",
+          "key.$": "$.metadata.Payload.s3Key",
+          "receiptId.$": "$.metadata.Payload.receiptId",
+          "llmModel.$": "$.metadata.Payload.llmModel"
+        }
+      },
+      "ResultPath": "$.textractResult",
+      "Next": "UpdateStatusExtracting",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "TextractProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "UpdateStatusExtracting": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #updatedAt = :updatedAt, #textractCompletedAt = :textractCompletedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#updatedAt": "updatedAt",
+          "#textractCompletedAt": "textractCompletedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "extracting"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"},
+          ":textractCompletedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "ResultPath": "$.updateResult2",
+      "Next": "ExtractReceiptData",
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ThrottlingException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ExtractReceiptData": {
+      "Type": "Pass",
+      "Parameters": {
+        "Payload": {
+          "receiptId.$": "$.metadata.Payload.receiptId",
+          "extractedData.$": "$.textractResult.Payload.extractedData",
+          "success": true,
+          "processingTime": 1000
+        }
+      },
+      "ResultPath": "$.extractedData",
+      "Next": "ValidateExtractedData"
+    },
+
+    "ValidateExtractedData": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.extractedData.Payload.extractedData.confidence",
+          "NumericGreaterThan": 50,
+          "Next": "UpdateStatusCompleted"
+        }
+      ],
+      "Default": "DataExtractionFailed"
+    },
+
+    "UpdateStatusCompleted": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #extractedData = :extractedData, #processedAt = :processedAt, #updatedAt = :updatedAt, #confidence = :confidence, #rawTextractResponse = :rawTextractResponse",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#extractedData": "extractedData",
+          "#processedAt": "processedAt",
+          "#updatedAt": "updatedAt",
+          "#confidence": "confidence",
+          "#rawTextractResponse": "rawTextractResponse"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "processed"},
+          ":extractedData": {"S.$": "States.JsonToString($.extractedData.Payload.extractedData)"},
+          ":processedAt": {"S.$": "$$.State.EnteredTime"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"},
+          ":confidence": {"N.$": "States.Format('{}', $.extractedData.Payload.extractedData.confidence)"},
+          ":rawTextractResponse": {"S.$": "States.JsonToString($.textractResult.Payload)"}
+        }
+      },
+      "End": true,
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ThrottlingException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ProcessingFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "MetadataExtractionFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "States.ArrayGetItem(States.StringSplit($.Records[0].s3.object.key, '/'), 1)"}
+        },
+        "UpdateExpression": "SET #status = :status, #errorMessage = :errorMessage, #errorType = :errorType, #failedAt = :failedAt, #updatedAt = :updatedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#errorMessage": "errorMessage",
+          "#errorType": "errorType",
+          "#failedAt": "failedAt",
+          "#updatedAt": "updatedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "failed"},
+          ":errorMessage": {"S.$": "$.error.Error"},
+          ":errorType": {"S": "metadata_extraction_failed"},
+          ":failedAt": {"S.$": "$$.State.EnteredTime"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "End": true
+    },
+
+    "TextractProcessingFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #errorMessage = :errorMessage, #errorType = :errorType, #failedAt = :failedAt, #updatedAt = :updatedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#errorMessage": "errorMessage",
+          "#errorType": "errorType",
+          "#failedAt": "failedAt",
+          "#updatedAt": "updatedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "failed"},
+          ":errorMessage": {"S.$": "$.error.Error"},
+          ":errorType": {"S": "textract_processing_failed"},
+          ":failedAt": {"S.$": "$$.State.EnteredTime"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "End": true
+    },
+
+    "DataExtractionFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #errorMessage = :errorMessage, #errorType = :errorType, #failedAt = :failedAt, #updatedAt = :updatedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#errorMessage": "errorMessage",
+          "#errorType": "errorType",
+          "#failedAt": "failedAt",
+          "#updatedAt": "updatedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "failed"},
+          ":errorMessage": {"S": "Data extraction validation failed"},
+          ":errorType": {"S": "data_extraction_failed"},
+          ":failedAt": {"S.$": "$$.State.EnteredTime"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "End": true
+    },
+
+    "ProcessingFailed": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.metadata.Payload.receiptId",
+          "IsPresent": true,
+          "Next": "UpdateProcessingFailed"
+        }
+      ],
+      "Default": "ProcessingFailedNoReceiptId"
+    },
+
+    "UpdateProcessingFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${ReceiptTable}",
+        "Key": {
+          "receiptId": {"S.$": "$.metadata.Payload.receiptId"}
+        },
+        "UpdateExpression": "SET #status = :status, #errorMessage = :errorMessage, #errorType = :errorType, #failedAt = :failedAt, #updatedAt = :updatedAt",
+        "ExpressionAttributeNames": {
+          "#status": "status",
+          "#errorMessage": "errorMessage",
+          "#errorType": "errorType",
+          "#failedAt": "failedAt",
+          "#updatedAt": "updatedAt"
+        },
+        "ExpressionAttributeValues": {
+          ":status": {"S": "failed"},
+          ":errorMessage": {"S.$": "$.error.Error"},
+          ":errorType": {"S": "processing_failed"},
+          ":failedAt": {"S.$": "$$.State.EnteredTime"},
+          ":updatedAt": {"S.$": "$$.State.EnteredTime"}
+        }
+      },
+      "End": true
+    },
+
+    "ProcessingFailedNoReceiptId": {
+      "Type": "Pass",
+      "Result": {
+        "message": "Processing failed before receipt ID could be extracted",
+        "s3Key.$": "$.Records[0].s3.object.key",
+        "error.$": "$.error.Error"
+      },
+      "End": true
+    }
+  }
+}

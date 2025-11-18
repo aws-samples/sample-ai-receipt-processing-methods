@@ -1,0 +1,13 @@
+{
+  "name": "receipt-metadata-extractor",
+  "version": "1.0.0",
+  "description": "Lambda function to extract metadata from S3 receipt uploads",
+  "main": "index.js",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.0.0",
+    "uuid": "^8.3.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
