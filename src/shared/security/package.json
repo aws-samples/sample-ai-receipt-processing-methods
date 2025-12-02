@@ -5,7 +5,7 @@
   "main": "index.js",
   "dependencies": {
     "isomorphic-dompurify": "^2.26.0",
-    "validator": "^13.15.15"
+    "validator": "^13.15.22"
   },
   "devDependencies": {
     "@types/validator": "^13.11.7"
