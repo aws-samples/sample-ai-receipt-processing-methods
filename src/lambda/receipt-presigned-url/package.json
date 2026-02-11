@@ -4,10 +4,10 @@
   "description": "Lambda function for generating S3 presigned URLs for receipt uploads",
   "main": "index.js",
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.658.1",
-    "@aws-sdk/s3-presigned-post": "^3.658.1",
-    "@aws-sdk/client-dynamodb": "^3.658.1",
-    "@aws-sdk/lib-dynamodb": "^3.658.1",
+    "@aws-sdk/client-s3": "^3.987.0",
+    "@aws-sdk/s3-presigned-post": "^3.987.0",
+    "@aws-sdk/client-dynamodb": "^3.987.0",
+    "@aws-sdk/lib-dynamodb": "^3.987.0",
     "jsonwebtoken": "^9.0.2",
     "axios": "^1.6.0",
     "jwk-to-pem": "^2.0.5"
